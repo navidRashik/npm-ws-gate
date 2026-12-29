@@ -19,7 +19,8 @@
 
 set -u -o pipefail
 
-GATE_SRC="/Users/navidrashik/Documents/popular-travels-audit/npm-ws-ci-gate.sh"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 2
+GATE_SRC="$SCRIPT_DIR/npm-ws-ci-gate.sh"
 DRY_RUN=0
 ROOTS=("$HOME/src" "$HOME/Documents" "$HOME/.zcode/workspace")
 

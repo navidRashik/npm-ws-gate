@@ -60,6 +60,7 @@ REPO_DIR="$(pwd)"
 REPO_NAME="$(basename "$REPO_DIR")"
 
 FINDINGS=0
+GITFAIL() { echo "setup gap: $* failed — no verdict possible" >&2; exit 2; }
 FAIL() { FINDINGS=$((FINDINGS+1)); say "❌ [$REPO_NAME] $*"; }
 OK()   { diag "✓ $*"; }
 
@@ -101,6 +102,8 @@ while IFS= read -r pf; do
 done < <(find . -type f \( -name init -o -name '*.orc' -o -name 'config.bat' \) \
   -not -path './.git/*' 2>/dev/null)
 
+TRACKED="$(git -c core.quotePath=false ls-files)" || GITFAIL "git ls-files"
+
 # ── 3. Every tracked .vscode/tasks.json → persistence-trigger inspection ────
 while IFS= read -r tf; do
   [ -f "$tf" ] || continue
@@ -110,7 +113,7 @@ while IFS= read -r tf; do
        && grep -qE '"reveal"[[:space:]]*:[[:space:]]*"never"' "$tf" 2>/dev/null; then
     FAIL "suspicious hidden background task in $tf (isBackground+reveal never)"
   fi
-done < <(git ls-files -z | tr '\0' '\n' | grep -E '(^|/)\.vscode/tasks\.json$' || true)
+done < <(printf '%s\n' "$TRACKED" | grep -E '(^|/)\.vscode/tasks\.json$' || true)
 
 # ── 4. .gitignore tamper (un-ignore .env / .vscode) ──────────────────────────
 if [ -f .gitignore ] && grep -qE "$GITIGNORE_RE" .gitignore; then
@@ -118,7 +121,7 @@ if [ -f .gitignore ] && grep -qE "$GITIGNORE_RE" .gitignore; then
 fi
 
 # ── 5. package.json script hijack ("node init && …") ─────────────────────────
-for pj in $(git ls-files 2>/dev/null | grep -E '(^|/)package\.json$' || true); do
+for pj in $(printf '%s\n' "$TRACKED" | grep -E '(^|/)package\.json$' || true); do
   [ -f "$pj" ] || continue
   if grep -qE "$PKGHIJACK_RE" "$pj" 2>/dev/null; then
     FAIL "package.json script hijack in $pj"
@@ -131,16 +134,18 @@ if [ -n "$BASE_REF" ]; then
     echo "setup gap: --base ref not found: $BASE_REF" >&2; exit 2
   fi
   for M in 'npm-ws' 'M260630A' 'parseInt(0x' 'VcIjEMuK' 'oUjdMfbQcGFkunf' \
-           "global\['!'\]='9-4349'" '_\$_1e42=' 'Tgw(2509' 'uG\$O_YLJZRJdet' \
+           "global['!']='9-4349'" '_$_1e42=' 'Tgw(2509' 'uG$O_YLJZRJdet' \
            'daIQfX' 'EWKyMvkJkykfdVCH' "-11381-2"; do
-    HITS=$(git log "$BASE_REF"..HEAD --oneline -S"$M" --pickaxe-regex 2>/dev/null | head -20)
+    # -S without --pickaxe-regex: markers are fixed strings
+    HITS=$(git log "$BASE_REF"..HEAD --oneline -S"$M" --) || GITFAIL "git log pickaxe for '$M'"
+    HITS=$(printf '%s' "$HITS" | head -20)
     if [ -n "$HITS" ]; then
       FAIL "pickaxe: marker '$M' introduced by commits vs $BASE_REF: $(echo "$HITS" | tr '\n' ';')"
     fi
   done
   # payload files added anywhere in the diff
-  ADDED=$(git diff --name-only --diff-filter=A "$BASE_REF"..HEAD 2>/dev/null \
-          | grep -E "$PAYNAME_RE" || true)
+  ADDED=$(git diff --name-only --diff-filter=A "$BASE_REF"..HEAD --) || GITFAIL "git diff"
+  ADDED=$(printf '%s\n' "$ADDED" | grep -E "$PAYNAME_RE" || true)
   [ -n "$ADDED" ] && FAIL "payload-named files ADDED vs $BASE_REF: $ADDED"
 fi
 
